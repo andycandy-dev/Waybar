@@ -4,6 +4,8 @@
 #include <gtkmm/label.h>
 #include <spdlog/spdlog.h>
 
+#include "util/string.hpp"
+
 namespace waybar::modules::niri {
 
 Workspaces::Workspaces(const std::string &id, const Bar &bar, const Json::Value &config)
@@ -17,15 +19,70 @@ Workspaces::Workspaces(const std::string &id, const Bar &bar, const Json::Value 
 
   if (!gIPC) gIPC = std::make_unique<IPC>();
 
+  parseConfig(config);
+
   gIPC->registerForIPC("WorkspacesChanged", this);
   gIPC->registerForIPC("WorkspaceActivated", this);
   gIPC->registerForIPC("WorkspaceActiveWindowChanged", this);
   gIPC->registerForIPC("WorkspaceUrgencyChanged", this);
+  gIPC->registerForIPC("WindowsChanged", this);
+  gIPC->registerForIPC("WindowOpenedOrChanged", this);
+  gIPC->registerForIPC("WindowClosed", this);
 
   dp.emit();
 }
 
 Workspaces::~Workspaces() { gIPC->unregisterForIPC(this); }
+
+void Workspaces::parseConfig(const Json::Value &config) {
+  const auto &formatWindowSeparator = config["format-window-separator"];
+  m_formatWindowSeparator =
+      formatWindowSeparator.isString() ? formatWindowSeparator.asString() : " ";
+
+  const auto &windowRewriteDefaultConfig = config["window-rewrite-default"];
+  m_windowRewriteDefault =
+      windowRewriteDefaultConfig.isString() ? windowRewriteDefaultConfig.asString() : "?";
+
+  const auto &windowRewrite = config["window-rewrite"];
+  if (windowRewrite.isObject()) {
+    m_windowRewriteRules = util::RegexCollection(windowRewrite, m_windowRewriteDefault);
+  }
+}
+
+std::string Workspaces::getRewrite(std::string window_class, std::string window_title) {
+  std::string windowReprKey = fmt::format("class<{}>", window_class);
+  std::string rewrite = m_windowRewriteRules.get(windowReprKey);
+  return fmt::format(fmt::runtime(rewrite), fmt::arg("class", window_class),
+                     fmt::arg("title", window_title));
+}
+
+std::string Workspaces::getWindowsForWorkspace(uint64_t workspaceId) {
+  std::string windows;
+  bool isFirst = true;
+
+  const auto &allWindows = gIPC->windows();
+  for (const auto &window : allWindows) {
+    if (window["workspace_id"].asUInt64() != workspaceId) {
+      continue;
+    }
+
+    std::string appId = window["app_id"].asString();
+    std::string title = window["title"].asString();
+    std::string windowRepr = getRewrite(appId, title);
+
+    if (windowRepr.empty()) {
+      continue;
+    }
+
+    if (!isFirst) {
+      windows += m_formatWindowSeparator;
+    }
+    windows += windowRepr;
+    isFirst = false;
+  }
+
+  return windows;
+}
 
 void Workspaces::onEvent(const Json::Value &ev) { dp.emit(); }
 
@@ -97,10 +154,12 @@ void Workspaces::doUpdate() {
 
     if (config_["format"].isString()) {
       auto format = config_["format"].asString();
+      std::string windows = getWindowsForWorkspace(ws["id"].asUInt64());
       name = fmt::format(fmt::runtime(format), fmt::arg("icon", getIcon(name, ws)),
                          fmt::arg("value", name), fmt::arg("name", ws["name"].asString()),
                          fmt::arg("index", ws["idx"].asUInt()),
-                         fmt::arg("output", ws["output"].asString()));
+                         fmt::arg("output", ws["output"].asString()),
+                         fmt::arg("windows", windows));
     }
     if (!config_["disable-markup"].asBool()) {
       static_cast<Gtk::Label *>(button.get_children()[0])->set_markup(name);
