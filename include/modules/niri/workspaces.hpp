@@ -38,6 +38,7 @@ class Workspaces : public AModule, public EventHandler {
 
   std::string m_formatWindowSeparator = " ";
   std::string m_windowRewriteDefault = "?";
+  bool m_deduplicateWindows = false;
   util::RegexCollection m_windowRewriteRules;
 };
 

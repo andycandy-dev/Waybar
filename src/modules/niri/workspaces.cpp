@@ -4,6 +4,8 @@
 #include <gtkmm/label.h>
 #include <spdlog/spdlog.h>
 
+#include <set>
+
 #include "util/string.hpp"
 
 namespace waybar::modules::niri {
@@ -43,6 +45,11 @@ void Workspaces::parseConfig(const Json::Value &config) {
   m_windowRewriteDefault =
       windowRewriteDefaultConfig.isString() ? windowRewriteDefaultConfig.asString() : "?";
 
+  const auto &deduplicateWindows = config["deduplicate-windows"];
+  if (deduplicateWindows.isBool()) {
+    m_deduplicateWindows = deduplicateWindows.asBool();
+  }
+
   const auto &windowRewrite = config["window-rewrite"];
   if (windowRewrite.isObject()) {
     m_windowRewriteRules = util::RegexCollection(windowRewrite, m_windowRewriteDefault);
@@ -59,6 +66,7 @@ std::string Workspaces::getRewrite(std::string window_class, std::string window_
 std::string Workspaces::getWindowsForWorkspace(uint64_t workspaceId) {
   std::string windows;
   bool isFirst = true;
+  std::set<std::string> seenWindows;
 
   const auto &allWindows = gIPC->windows();
   for (const auto &window : allWindows) {
@@ -72,6 +80,13 @@ std::string Workspaces::getWindowsForWorkspace(uint64_t workspaceId) {
 
     if (windowRepr.empty()) {
       continue;
+    }
+
+    if (m_deduplicateWindows) {
+      if (seenWindows.contains(windowRepr)) {
+        continue;  // skip duplicate
+      }
+      seenWindows.insert(windowRepr);
     }
 
     if (!isFirst) {
